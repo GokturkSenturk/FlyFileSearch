@@ -1,0 +1,18 @@
+# CMake build directories
+build/
+out/
+bin/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# IDE configuration files
+.vscode/
+.vs/
+*.user
+*.suo
+
+# FlyFileSearch Custom Cache & Resource Files
+*.aps
+FlyCache_*.bin
