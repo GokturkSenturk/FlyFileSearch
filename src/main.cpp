@@ -11,7 +11,7 @@
 #include <mutex>
 #include <atomic>
 #include <memory> 
-
+#include <shlobj.h>
 #include "Scanner.h" 
 
 /**
@@ -31,6 +31,54 @@ std::wstring UTF8ToWString(const std::string& str) {
     std::wstring wstrTo(size_needed, 0);
     MultiByteToWideChar(CP_UTF8, 0, &str[0], (int)str.size(), &wstrTo[0], size_needed);
     return wstrTo;
+}
+
+/**
+ * @brief Interfaces with Windows COM to generate a desktop shortcut for the current executable.
+ */
+bool CreateDesktopShortcut() {
+    // Initialize COM library
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    bool coInitCalled = SUCCEEDED(hr);
+
+    // Get the exact path of where this .exe is currently running from
+    wchar_t exePath[MAX_PATH];
+    GetModuleFileNameW(NULL, exePath, MAX_PATH);
+
+    // Isolate the directory path for the "Start In" property
+    std::wstring workDir = exePath;
+    size_t lastSlash = workDir.find_last_of(L"\\");
+    if (lastSlash != std::wstring::npos) workDir = workDir.substr(0, lastSlash);
+
+    PWSTR desktopPath = NULL;
+    bool success = false;
+
+    // Ask Windows where the current user's Desktop is
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, NULL, &desktopPath))) {
+        std::wstring shortcutPath = std::wstring(desktopPath) + L"\\FlyFileSearch.lnk";
+        CoTaskMemFree(desktopPath);
+
+        IShellLinkW* psl;
+        // Create the ShellLink object
+        if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_IShellLinkW, (LPVOID*)&psl))) {
+            psl->SetPath(exePath);
+            psl->SetWorkingDirectory(workDir.c_str());
+            psl->SetDescription(L"FlyFileSearch Engine");
+
+            IPersistFile* ppf;
+            // Save the shortcut to the disk
+            if (SUCCEEDED(psl->QueryInterface(IID_IPersistFile, (LPVOID*)&ppf))) {
+                if (SUCCEEDED(ppf->Save(shortcutPath.c_str(), TRUE))) {
+                    success = true;
+                }
+                ppf->Release();
+            }
+            psl->Release();
+        }
+    }
+
+    if (coInitCalled) CoUninitialize();
+    return success;
 }
 
 // Global synchronization primitives for thread-safe UI updates
@@ -191,13 +239,19 @@ int main() {
             ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.0f, 1.0f), "Detecting Drives & Building Cache... Please wait.");
         }
         else {
-            ImGui::PushItemWidth(-1.0f);
+            ImGui::PushItemWidth(-1.0f - 160.0f);
             if (ImGui::InputTextWithHint("##searchbar", "Type to search all drives...", searchBuffer, IM_ARRAYSIZE(searchBuffer))) {
                 std::lock_guard<std::mutex> lock(g_queryMutex);
                 g_pendingQuery = searchBuffer;
                 g_searchRequested = true;
             }
             ImGui::PopItemWidth();
+
+            ImGui::SameLine();
+
+            if (ImGui::Button("Create Shortcut", ImVec2(150, 0))) {
+                CreateDesktopShortcut();
+            }
         }
 
         ImGui::Separator();
